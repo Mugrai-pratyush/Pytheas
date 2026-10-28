@@ -1,0 +1,11 @@
+# local world files 
+world.json
+world.template.json
+ 
+# build output
+SpaceFlightPlanner
+SpaceFlightPlanner.exe
+*.exe
+ 
+# tests (kept locally, not published)
+*_test.go
