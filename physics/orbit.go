@@ -62,3 +62,10 @@ func CalculateTransferdelv(mu float64, vinf float64, atm_height float64, body_ra
 	current := CircularSpeed(mu, r_park)
 	return speedreq - current
 }
+
+// returns capture delv
+func CaptureDelv(mu float64, rp float64, vinf float64) float64 {
+	vhyp := math.Sqrt((vinf * vinf) + ((2 * mu) / rp))
+	circV := math.Sqrt(mu / rp)
+	return vhyp - circV
+}

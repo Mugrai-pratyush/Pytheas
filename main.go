@@ -118,6 +118,8 @@ func (sh *shell) dispatch(cmd string, args []string) (quit bool) {
 		sh.transfer(args)
 	case "window":
 		sh.window(args)
+	case "capture":
+		sh.captureCmd(args)
 	default:
 		fmt.Printf("  unknown command %q (try 'help')\n", cmd)
 	}
@@ -128,8 +130,10 @@ func (sh *shell) help() {
 	fmt.Println(`  bodies                          list bodies in the world
   body <name>                     details for one body
   orbit <body> <alt_km>           circular orbit at that altitude
-  transfer <from> <to>            Δv and phase angle for a transfer
+  transfer <from> <to>            ejection + capture Δv and phase angle
   window <from> <to> [y<N> d<N>]  next launch window, after the given date
+  capture <body> <vinf_m/s> [alt_km]
+                                  capture burn on arrival (default: just above atmosphere)
   exit                            quit`)
 }
 
@@ -239,10 +243,18 @@ func (sh *shell) transfer(args []string) {
 	eject := physics.CalculateTransferdelv(from.Mu, vInfLeave, from.AtmosphereHeight, from.Radius)
 	parkKm := (from.AtmosphereHeight + 10_000) / 1000
 
+	// Capture into a circular orbit just above to's atmosphere (same rule as the parking orbit).
+	// Uses to's μ: inside the target's SOI, the target is the body that matters.
+	captureR := to.Radius + to.AtmosphereHeight + 10_000
+	capture := physics.CaptureDelv(to.Mu, captureR, vInfArrive)
+	captureKm := (to.AtmosphereHeight + 10_000) / 1000
+
 	fmt.Printf("  Transfer  %s → %s  (around %s)\n", from.Name, to.Name, parent.Name)
 	fmt.Printf("  ejection burn   %s m/s  (from %s km parking orbit)\n", commas1(eject), commas(parkKm))
+	fmt.Printf("  capture burn    %s m/s  (into %s km circular orbit)\n", commas1(capture), commas(captureKm))
+	fmt.Printf("  total           %s m/s\n", commas1(eject+capture))
 	fmt.Printf("  leave %-9s %s m/s relative\n", from.Name, commas1(vInfLeave))
-	fmt.Printf("  arrive %-8s %s m/s relative  (capture not included)\n", to.Name, commas1(vInfArrive))
+	fmt.Printf("  arrive %-8s %s m/s relative\n", to.Name, commas1(vInfArrive))
 	fmt.Printf("  travel time     %s\n", sh.duration(h["time"]))
 	fmt.Printf("  phase angle     %.1f°  (%s must be %s %s at launch)\n",
 		degrees(phi), to.Name, aheadBehind(phi), from.Name)
@@ -278,6 +290,44 @@ func (sh *shell) window(args []string) {
 	fmt.Printf("  arrive       %s\n", sh.date(t+h["time"]))
 	fmt.Printf("  phase now    %.1f°   needed %.1f°\n", degrees(gapNow), degrees(phi))
 	fmt.Printf("  repeats every %s\n", sh.duration(synodic))
+}
+
+// captureCmd works out the capture burn for a ship already arriving at a body,
+// given its v∞ relative to that body (e.g. read off mid-mission).
+func (sh *shell) captureCmd(args []string) {
+	if len(args) < 2 || len(args) > 3 {
+		fmt.Println("  usage: capture <body> <vinf_m/s> [alt_km]")
+		return
+	}
+	b, err := sh.world.Find(args[0])
+	if err != nil {
+		fmt.Println("  ✗", err)
+		return
+	}
+	vinf, err := strconv.ParseFloat(args[1], 64)
+	if err != nil || vinf < 0 {
+		fmt.Println("  ✗ v∞ must be a non-negative speed in m/s")
+		return
+	}
+
+	alt := b.AtmosphereHeight + 10_000 // same default as the parking orbit
+	if len(args) == 3 {
+		altKm, err := strconv.ParseFloat(args[2], 64)
+		if err != nil || altKm < 0 {
+			fmt.Println("  ✗ altitude must be a non-negative number of km")
+			return
+		}
+		alt = altKm * 1000
+		if alt < b.AtmosphereHeight {
+			fmt.Printf("  ⚠ inside %s's atmosphere (top at %s km)\n", b.Name, commas(b.AtmosphereHeight/1000))
+		}
+	}
+	r := b.Radius + alt
+
+	fmt.Printf("  Capture at %s  (v∞ %s m/s)\n", b.Name, commas1(vinf))
+	fmt.Printf("  periapsis speed %s m/s  (at %s km)\n", commas1(physics.HyperbolicSpeed(b.Mu, r, vinf)), commas(alt/1000))
+	fmt.Printf("  orbit speed     %s m/s  (circular)\n", commas1(physics.CircularSpeed(b.Mu, r)))
+	fmt.Printf("  capture burn    %s m/s\n", commas1(physics.CaptureDelv(b.Mu, r, vinf)))
 }
 
 // ---- time and date ----
